@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { rateLimit } from 'express-rate-limit'
-import { Campaign, CampaignGuide, Character, User, AiUsage } from '../models/index.js'
+import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory } from '../models/index.js'
 import { hasPremium, hasPremiumAs } from '../lib/premium.js'
 import { auth } from './campaigns.js'
 
@@ -179,7 +179,7 @@ const requirePremium = (req, res, next) => (req.isPremium ? next() : res.status(
 // Only the DM who owns a real (non-personal) campaign may use the AI tools for it.
 const requireDM = async (req, res, next) => {
   try {
-    const campaignId = req.body?.campaignId
+    const campaignId = req.body?.campaignId || req.query?.campaignId
     if (!mongoose.isValidObjectId(campaignId)) return res.status(400).json({ error: 'Invalid campaign' })
     const [user, campaign] = await Promise.all([
       User.findById(req.userId).select('role roles isPremium premiumRole playerPremiumGrant dmPremiumGrant'),
@@ -199,6 +199,23 @@ const requireDM = async (req, res, next) => {
 const fail = (res, e) => res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong. Please try again.' })
 
 const clip = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
+
+// ── What the guide remembers ────────────────────────────────────────────
+// Each answer the DM gives (with the question it answered) is kept for the campaign, and the newest ones go back into the prompt,
+// so the guide builds on what was already decided and never re-asks it, in any conversation on any device.
+const MEMORY_MAX = 60, STARTER = /^help me build my world/i
+export const memoryFrom = (messages) => {
+  const last = messages[messages.length - 1]
+  if (!last || last.role !== 'user') return null
+  const a = clip(last.text, 600)
+  if (a.length < 2 || STARTER.test(a)) return null
+  const prev = messages[messages.length - 2]
+  return { q: prev && prev.role === 'model' ? clip(prev.text, 300) : '', a }
+}
+export const memoryPrompt = (entries) => {
+  const list = (entries || []).slice(-25).map(e => `${e.q ? `Asked: ${e.q}\n` : ''}DM said: ${e.a}`).join('\n---\n').slice(-3000)
+  return list ? `\n\nWhat the DM has already told you in earlier conversations (their own words; build on it, never ask again what it already answers):\n${list}` : ''
+}
 
 const COACH_PROMPT = `You are a Socratic world-building coach for a tabletop RPG Dungeon Master.
 Your only job is to ask questions that help the DM discover and decide their own world. The DM is the author.
@@ -224,6 +241,7 @@ router.post('/worldbuild', auth, requireDM, requirePremium, guideLimit, async (r
     while (messages[0].role !== 'user') messages.shift()
 
     const guide = await CampaignGuide.findOne({ campaign: req.campaign._id }).select('story currentArc worldNotes')
+    const memory = await WorldMemory.findOne({ campaign: req.campaign._id }).lean().catch(() => null)
     const notes = [
       req.campaign.setting && `Setting: ${req.campaign.setting}`,
       guide?.story && `Story: ${guide.story}`,
@@ -234,7 +252,7 @@ router.post('/worldbuild', auth, requireDM, requirePremium, guideLimit, async (r
     quota = await reserve(req.userId, 'guide')
     if (!quota.ok) return res.status(429).json({ error: usedUp('guide messages', quota), usage: { guide: { used: quota.limit, limit: quota.limit } } })
     const ask = (extra = '') => callGemini(textModels, (model) => ({
-      systemInstruction: { parts: [{ text: `${COACH_PROMPT}${extra}\n\nCampaign "${req.campaign.name}"${notes ? `, notes the DM has written:\n${notes}` : ' (no notes written yet)'}` }] },
+      systemInstruction: { parts: [{ text: `${COACH_PROMPT}${extra}\n\nCampaign "${req.campaign.name}"${notes ? `, notes the DM has written:\n${notes}` : ' (no notes written yet)'}${memoryPrompt(memory?.entries)}` }] },
       contents: messages.map(m => ({ role: m.role, parts: [{ text: m.text }] })),
       // 2.5 models "think" before answering; spending the budget on that would leave no reply.
       generationConfig: { temperature: 0.8, maxOutputTokens: 400, ...(/2\.5/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : /gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) },
@@ -252,6 +270,9 @@ router.post('/worldbuild', auth, requireDM, requirePremium, guideLimit, async (r
       await refund(req.userId, 'guide', quota.month)
       return res.status(502).json({ error: `The assistant had nothing to say (${why}). Please try again or reword your message.` })
     }
+    // Remember what the DM just answered. Best effort: a failure here never costs them their reply.
+    const entry = memoryFrom(messages)
+    if (entry) await WorldMemory.updateOne({ campaign: req.campaign._id }, { $setOnInsert: { owner: req.userId }, $push: { entries: { $each: [entry], $slice: -MEMORY_MAX } } }, { upsert: true }).catch(e => console.error('Could not save guide memory:', e.message))
     res.json({ reply, usage: { guide: { used: quota.used, limit: quota.limit } } })
   } catch (e) { if (quota?.ok) await refund(req.userId, 'guide', quota.month); fail(res, e) }
 })
@@ -335,6 +356,20 @@ router.post('/storyboard-image', auth, requireDM, requirePremium, imageLimit, as
     if (source === 'free') { await refund(req.userId, 'images', quota.month); quota.used = Math.max(0, quota.used - 1) }
     res.json({ images, source, usedAvatars: source === 'gemini' ? loaded.length : 0, usage: { images: { used: quota.used, limit: quota.limit } } })
   } catch (e) { if (quota?.ok) await refund(req.userId, 'images', quota.month); fail(res, e) }
+})
+
+// What the guide remembers for a campaign: read it, remove one thing, or forget everything.
+router.get('/memory', auth, requireDM, async (req, res) => {
+  try { const m = await WorldMemory.findOne({ campaign: req.campaign._id }).lean(); res.json({ entries: (m?.entries || []).map(e => ({ id: String(e._id), q: e.q, a: e.a, at: e.at })) }) }
+  catch { res.status(500).json({ error: 'Could not read what the guide remembers.' }) }
+})
+router.delete('/memory', auth, requireDM, async (req, res) => {
+  try {
+    const id = req.query.entryId
+    if (id) { if (!mongoose.isValidObjectId(id)) return res.status(400).json({ error: 'Invalid entry' }); await WorldMemory.updateOne({ campaign: req.campaign._id }, { $pull: { entries: { _id: id } } }) }
+    else await WorldMemory.deleteOne({ campaign: req.campaign._id })
+    res.json({ ok: true })
+  } catch { res.status(500).json({ error: 'Could not update what the guide remembers.' }) }
 })
 
 // What the signed-in subscriber has used of this month's allowance.

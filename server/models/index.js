@@ -283,7 +283,15 @@ const AiUsageSchema = new Schema({
 }, { timestamps: true })
 AiUsageSchema.index({ user: 1, month: 1 }, { unique: true })
 
+// What the DM has told the world-building guide, kept per campaign so the guide remembers across conversations and devices.
+const WorldMemorySchema = new Schema({
+  campaign: { type: Schema.Types.ObjectId, ref: 'Campaign', required: true, unique: true },
+  owner:    { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  entries:  [{ q: { type: String, default: '' }, a: { type: String, required: true }, at: { type: Date, default: Date.now } }],
+}, { timestamps: true })
+
 export const Inventory     = model('Inventory', InventorySchema)
+export const WorldMemory   = model('WorldMemory', WorldMemorySchema)
 export const AiUsage       = model('AiUsage', AiUsageSchema)
 export const CampaignGuide = model('CampaignGuide', CampaignGuideSchema)
 export const MusicTrack    = model('MusicTrack', MusicTrackSchema)

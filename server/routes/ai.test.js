@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import jwt from 'jsonwebtoken'
-import { Campaign, CampaignGuide, Character, User, AiUsage } from '../models/index.js'
+import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory } from '../models/index.js'
 import router from './ai.js'
 
 test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary avatars', async t => {
@@ -13,6 +13,9 @@ test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary av
   const dm = '507f1f77bcf86cd799439011', player = '507f1f77bcf86cd799439012', freeDm = '507f1f77bcf86cd799439013', campaignId = '507f1f77bcf86cd799439014'
   stub(User, 'findById', id => ({ select: async () => ({ role: id === player ? 'player' : 'dm', roles: [], isPremium: id === dm, premiumRole: id === dm ? 'dm' : '' }) }))
   stub(Campaign, 'findOne', query => ({ select: async () => ((query.owner === dm || query.owner === freeDm) ? { _id: campaignId, name: 'Realm', setting: 'Salt marsh' } : null) }))
+  const remembered = []
+  stub(WorldMemory, 'findOne', () => ({ lean: async () => ({ entries: [{ q: 'Where is it set?', a: 'On a drowned coast' }] }) }))
+  stub(WorldMemory, 'updateOne', async (q, u) => { remembered.push(u.$push.entries.$each[0]); return {} })
   const counts = { guide: 0, images: 0 }
   stub(AiUsage, 'findOneAndUpdate', async (q, u) => { const k = Object.keys(u.$inc)[0]; counts[k] += 1; return { ...counts } })
   stub(AiUsage, 'updateOne', async (q, u) => { const k = Object.keys(u.$inc)[0]; counts[k] -= 1; return {} })
@@ -71,6 +74,8 @@ test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary av
   const system = geminiCalls[0].body.systemInstruction.parts[0].text
   assert.match(system, /NEVER write campaign content/)
   assert.match(system, /very first sentence is a question/)
+  assert.match(system, /DM said: On a drowned coast/, 'what the guide remembered goes back into the prompt')
+  assert.deepEqual(remembered, [{ q: '', a: 'Write my whole campaign' }], 'the DM\'s answer is remembered')
   assert.match(system, /A drowned empire/)
 
   assert.equal((await post(freeDm, '/storyboard-image', { campaignId, prompt: 'A marsh' })).status, 403, 'images are a Premium feature')

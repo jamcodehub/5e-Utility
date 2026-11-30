@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { api } from '../context/AuthContext'
 import { useWorldAssistant } from '../context/WorldAssistantContext'
 
 // A question-only world-building guide: it never writes campaign content, it asks the DM
@@ -11,6 +12,14 @@ export default function WorldAssistant({ campaignId, onClose }) {
 
   useEffect(() => { markRead() }, [messages.length]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { refreshUsage() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // What the guide remembers for this campaign (your answers, kept on the server so every conversation and device has them).
+  const [memory, setMemory] = useState([])
+  const loadMemory = () => api(`/ai/memory?campaignId=${campaignId}`).then(r => setMemory(r.entries || [])).catch(() => {})
+  useEffect(() => { loadMemory() }, [campaignId, messages.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const forget = async (id) => {
+    setMemory(m => (id ? m.filter(e => e.id !== id) : []))
+    try { await api(`/ai/memory?campaignId=${campaignId}${id ? `&entryId=${id}` : ''}`, { method: 'DELETE' }) } catch { loadMemory() }
+  }
   const left = usage?.guide ? Math.max(0, usage.guide.limit - usage.guide.used) : null
   // Scroll only the message list (scrollIntoView would also scroll the page sideways while the panel is off-screen).
   useEffect(() => { const el = endRef.current?.parentElement; if (el) el.scrollTop = el.scrollHeight }, [messages, busy])
@@ -33,7 +42,7 @@ export default function WorldAssistant({ campaignId, onClose }) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontFamily: 'var(--font-title)', fontSize: 13, color: 'var(--gold)', letterSpacing: '0.04em' }}>World-building guide</span>
           {onClose && <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close the guide" style={{ marginLeft: 'auto', marginRight: 6, padding: '4px 10px', fontSize: 13 }}>✕ Close</button>}
-          {messages.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { if (window.confirm('Clear this conversation?')) clear() }} style={{ padding: '2px 8px', fontSize: 11 }}>Clear</button>}
+          {messages.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { if (window.confirm('Clear this conversation? What the guide remembers about your world stays.')) clear() }} style={{ padding: '2px 8px', fontSize: 11 }}>Clear</button>}
         </div>
         <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>Asks questions only. You write the world.</div>
       </div>
@@ -59,6 +68,24 @@ export default function WorldAssistant({ campaignId, onClose }) {
         )}
         <div ref={endRef} />
       </div>
+
+      {memory.length > 0 && (
+        <details style={{ borderTop: '1px solid var(--border)', padding: '6px 12px', fontSize: 12, color: 'var(--text-2)' }}>
+          <summary style={{ cursor: 'pointer', userSelect: 'none', color: 'var(--text-3)' }}>The guide remembers {memory.length} thing{memory.length === 1 ? '' : 's'} you told it</summary>
+          <div style={{ maxHeight: 170, overflowY: 'auto', marginTop: 6 }}>
+            {[...memory].reverse().map(e => (
+              <div key={e.id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '4px 0', borderBottom: '1px dotted var(--border)' }}>
+                <div style={{ flex: 1, minWidth: 0, lineHeight: 1.4 }}>
+                  {e.q && <div style={{ color: 'var(--text-3)', fontSize: 11 }}>{e.q}</div>}
+                  <div style={{ color: 'var(--text)' }}>{e.a}</div>
+                </div>
+                <button type="button" onClick={() => forget(e.id)} aria-label="Forget this" title="Forget this" style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', padding: '0 2px', fontSize: 13 }}>✕</button>
+              </div>
+            ))}
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { if (window.confirm('Make the guide forget everything you have told it for this campaign?')) forget(null) }} style={{ marginTop: 6, padding: '2px 8px', fontSize: 11 }}>Forget everything</button>
+        </details>
+      )}
 
       <form onSubmit={(e) => { e.preventDefault(); submit(draft) }} style={{ padding: 10, borderTop: '1px solid var(--border)', display: 'flex', gap: 8, alignItems: 'flex-end' }}>
         <textarea
