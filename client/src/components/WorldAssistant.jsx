@@ -44,7 +44,7 @@ export default function WorldAssistant({ campaignId, onClose }) {
           {onClose && <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close the guide" style={{ marginLeft: 'auto', marginRight: 6, padding: '4px 10px', fontSize: 13 }}>✕ Close</button>}
           {messages.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { if (window.confirm('Clear this conversation? What the guide remembers about your world stays.')) clear() }} style={{ padding: '2px 8px', fontSize: 11 }}>Clear</button>}
         </div>
-        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>Asks questions only. You write the world.</div>
+        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>Asks a few questions, then helps you build. You decide what stays.</div>
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>

@@ -72,8 +72,8 @@ test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary av
   assert.match(geminiCalls[1].body.systemInstruction.parts[0].text, /contained no question/)
   assert.match(geminiCalls[0].u, /models\/gemini-3\.8-flash:generateContent/, 'the newest discovered flash model is tried first, so a retired fixed name is never the first try')
   const system = geminiCalls[0].body.systemInstruction.parts[0].text
-  assert.match(system, /NEVER write campaign content/)
-  assert.match(system, /very first sentence is a question/)
+  assert.match(system, /You start by asking/)
+  assert.match(system, /RIGHT NOW: build/, 'asking for help ("write my campaign") switches the guide from asking to building')
   assert.match(system, /DM said: On a drowned coast/, 'what the guide remembered goes back into the prompt')
   assert.deepEqual(remembered, [{ q: '', a: 'Write my whole campaign' }], 'the DM\'s answer is remembered')
   assert.match(system, /A drowned empire/)

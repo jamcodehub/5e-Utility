@@ -17,11 +17,11 @@ function ComingSoon({ onClose, upgrade = false }) {
           <span style={{ fontFamily: 'var(--font-title)', fontSize: 13, color: 'var(--gold)', letterSpacing: '0.04em' }}>World-building guide</span>
           {onClose && <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close the guide" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 13 }}>✕ Close</button>}
         </div>
-        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>Asks questions only. You write the world.</div>
+        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>Asks a few questions, then helps you build. You decide what stays.</div>
       </div>
       <div style={{ flex: 1, padding: '40px 20px', textAlign: 'center', color: 'var(--text-2)', fontSize: 13, lineHeight: 1.7 }}>
         <span style={{ display: 'inline-block', marginBottom: 12, padding: '2px 10px', border: '1px solid var(--gold-border)', borderRadius: 3, color: 'var(--gold)', fontSize: 11, fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{upgrade ? 'DM Premium' : 'Coming soon'}</span>
-        <div>A guide that asks you the questions that help you decide your setting, factions and plot, so you stay the author of your world.</div>
+        <div>A guide that asks you a few questions about your setting, factions and plot, then helps you build it by drafting story you can reshape. You stay the author of your world.</div>
         {upgrade && <Link to="/premium" className="btn btn-primary btn-sm" style={{ display: 'inline-flex', marginTop: 18 }}>See DM Premium</Link>}
       </div>
     </div>
