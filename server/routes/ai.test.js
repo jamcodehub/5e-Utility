@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
 import jwt from 'jsonwebtoken'
-import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory } from '../models/index.js'
+import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory, Lore, Journal } from '../models/index.js'
 import router from './ai.js'
 
 test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary avatars', async t => {
@@ -19,7 +19,10 @@ test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary av
   const counts = { guide: 0, images: 0 }
   stub(AiUsage, 'findOneAndUpdate', async (q, u) => { const k = Object.keys(u.$inc)[0]; counts[k] += 1; return { ...counts } })
   stub(AiUsage, 'updateOne', async (q, u) => { const k = Object.keys(u.$inc)[0]; counts[k] -= 1; return {} })
-  stub(CampaignGuide, 'findOne', () => ({ select: async () => ({ story: 'A drowned empire' }) }))
+  stub(CampaignGuide, 'findOne', () => ({ lean: async () => ({ story: 'A drowned empire', npcs: [{ name: 'Oriel Vane', description: 'Harbour master' }] }) }))
+  const chain = (rows) => { const c = { select: () => c, sort: () => c, limit: () => c, lean: async () => rows }; return c }
+  stub(Lore, 'find', () => chain([{ title: 'Gull Rock', tag: 'location', content: 'A lighthouse on a tidal island' }]))
+  stub(Journal, 'find', () => chain([{ session: 1, title: 'Arrival', content: 'The party lands at the harbour.' }]))
   stub(Character, 'find', () => ({ select: () => ({ limit: async () => [
     { name: 'Mira', avatarUrl: 'https://res.cloudinary.com/x/mira.png' },
     { name: 'Evil', avatarUrl: 'https://internal.example/secret.png' },
@@ -77,6 +80,10 @@ test('AI routes are DM-only, keep the coach prompt, and only fetch Cloudinary av
   assert.match(system, /DM said: On a drowned coast/, 'what the guide remembered goes back into the prompt')
   assert.deepEqual(remembered, [{ q: '', a: 'Write my whole campaign' }], 'the DM\'s answer is remembered')
   assert.match(system, /A drowned empire/)
+  assert.match(system, /Oriel Vane: Harbour master/, 'the guide\'s NPCs are in what the AI reads')
+  assert.match(system, /Gull Rock: A lighthouse/, 'lore cards are in what the AI reads')
+  assert.match(system, /Session 1: Arrival[\s\S]*party lands at the harbour/, 'session plans are in what the AI reads')
+  assert.equal(geminiCalls[0].body.generationConfig.thinkingConfig.thinkingLevel, 'medium', 'building a story gets real thinking')
 
   assert.equal((await post(freeDm, '/storyboard-image', { campaignId, prompt: 'A marsh' })).status, 403, 'images are a Premium feature')
   const img = await post(dm, '/storyboard-image', { campaignId, prompt: 'The party enters the marsh' })

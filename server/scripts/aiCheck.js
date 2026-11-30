@@ -2,7 +2,7 @@
 //   GEMINI_API_KEY=your-key node scripts/aiCheck.js          (add  images  to also try a picture; it uses a little quota)
 // The key is read from the environment only and is never printed.
 process.env.JWT_SECRET ||= 'check'
-const { textModels, imageModels, discoverModels, callGeminiForTests: call } = await import('../routes/ai.js')
+const { textModels, imageModels, discoverModels, callGeminiForTests: call, thinkingFor } = await import('../routes/ai.js')
 const key = (process.env.GEMINI_API_KEY || '').trim()
 if (!key) { console.error('Set GEMINI_API_KEY first.'); process.exit(1) }
 const base = process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta/models'
@@ -32,6 +32,16 @@ try {
   const d = await call(textModels, { contents: [{ role: 'user', parts: [{ text: 'My world is a drowned empire.' }] }], systemInstruction: { parts: [{ text: 'Ask one short question about the world.' }] }, generationConfig: { maxOutputTokens: 400 } }, { textOnly: true })
   ok(`reply: "${(d.candidates?.[0]?.content?.parts?.[0]?.text || '').trim().slice(0, 80)}"`)
 } catch (e) { bad(e.message) }
+
+console.log('3b. The way the guide builds a story (bigger model, thinks for a while; this is the slower path)')
+{
+  const t = Date.now()
+  try {
+    const d = await call((k) => textModels(k, 'build'), (model) => ({ contents: [{ role: 'user', parts: [{ text: 'My world is a drowned empire where lighthouses are holy. Write one short paragraph of story to start with.' }] }], generationConfig: { maxOutputTokens: 8192, ...thinkingFor(model, 'build') } }), { textOnly: true, hedgeMs: 15000, totalMs: 75000 })
+    const reply = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
+    reply ? ok(`${Math.round((Date.now() - t) / 1000)}s: "${reply.slice(0, 90)}..."`) : bad('no text')
+  } catch (e) { bad(e.message) }
+}
 
 if (process.argv.includes('images')) {
   console.log('4. One scene picture')

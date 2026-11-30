@@ -1,7 +1,8 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { rateLimit } from 'express-rate-limit'
-import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory } from '../models/index.js'
+import { Campaign, CampaignGuide, Character, User, AiUsage, WorldMemory, Lore, Journal } from '../models/index.js'
+import { formatDossier } from '../lib/campaignDossier.js'
 import { hasPremium, hasPremiumAs } from '../lib/premium.js'
 import { auth } from './campaigns.js'
 
@@ -34,7 +35,7 @@ const newestFirst = (names) => [...names].sort((a, b) => version(b) - version(a)
 // Text replies ask Google which models exist (cached for an hour, so only the first request ever waits for it) and
 // try the newest stable "flash" model first: Google retires old names for new keys (gemini-2.5-flash now answers 404),
 // so a fixed name cannot be relied on. The fixed names stay as later fallbacks.
-const textModels = async (key) => {
+const textModels = async (key, mode = 'ask') => {
   const all = await discoverModels(key)
   const bad = /image|tts|live|audio|embed|thinking|exp|latest|preview/
   const flash = all.filter(n => /flash/.test(n) && !/lite/.test(n) && !bad.test(n))
@@ -42,6 +43,9 @@ const textModels = async (key) => {
   // The fast "flash-lite" model goes first: the guide only asks short questions, and the bigger flash models were measured
   // hanging for 20s+ while flash-lite answered in about a second. The bigger ones stay as backups.
   const [l1, l2] = newestFirst(lite), [f1, f2] = newestFirst(flash)
+  // Building a story paragraph from the DM's notes is where quality matters, so the bigger flash model goes first for that
+  // (GEMINI_MODEL_BUILD overrides it); the quick one stays first for short questions.
+  if (mode === 'build') return [process.env.GEMINI_MODEL_BUILD, f1, f2, l1, l2, 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean)
   return [process.env.GEMINI_MODEL, l1, f1, f2, l2, 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean)
 }
 const imageModels = async (key) => {
@@ -90,7 +94,7 @@ const failure = (attempts, lastStatus) => {
   return Object.assign(new Error(message), { status: lastStatus === 429 ? 429 : 502, attempts })
 }
 
-const callGemini = async (pickModels, body, { textOnly = false } = {}) => {
+const callGemini = async (pickModels, body, { textOnly = false, hedgeMs = HEDGE_MS, totalMs = TEXT_TOTAL_MS } = {}) => {
   const key = (process.env.GEMINI_API_KEY || '').trim()
   if (!key) throw Object.assign(new Error('The AI features are not configured on this server (GEMINI_API_KEY is missing).'), { status: 503 })
   const models = [...new Set(typeof pickModels === 'function' ? await pickModels(key) : pickModels)]
@@ -107,8 +111,8 @@ const callGemini = async (pickModels, body, { textOnly = false } = {}) => {
         if (settled || started >= models.length) return
         const model = models[started++]
         const ctl = new AbortController(); controllers.push(ctl)
-        const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(TEXT_TOTAL_MS)])
-        if (started < models.length) timers.push(setTimeout(startNext, HEDGE_MS))
+        const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(totalMs)])
+        if (started < models.length) timers.push(setTimeout(startNext, hedgeMs))
         tryModel(key, model, body, signal).then(r => {
           if (settled || r.cancelled) return
           if (r.data) { stop(); return resolve(r.data) }
@@ -210,6 +214,12 @@ export const finishSentence = (text, reason) => {
   return m ? m[0] : text
 }
 
+export const thinkingFor = (model, mode) => {
+  if (/2\.5/.test(model)) return { thinkingConfig: { thinkingBudget: mode === 'build' ? 2048 : 0 } }
+  if (/gemini-3/.test(model)) return { thinkingConfig: { thinkingLevel: mode === 'build' && !/lite/.test(model) ? 'medium' : 'low' } }
+  return {}
+}
+
 const MEMORY_MAX = 60, STARTER = /^help me build my world/i
 export const memoryFrom = (messages) => {
   const last = messages[messages.length - 1]
@@ -227,6 +237,7 @@ export const memoryPrompt = (entries) => {
 const COACH_PROMPT = `You are a world-building partner for a tabletop RPG Dungeon Master. The DM is the author. You take them from a blank page to a world they can run, and you work out what they need from what they say.
 
 How you work:
+- First, read ALL of the campaign notes at the end (story, arc, NPCs, quests, lore cards and session plans) and everything the DM has told you. Use them: refer to their NPCs, places and sessions by name, never ask about something they have already written down, and make anything you write fit what is already there.
 - You start by asking. While you know little, ask ONE short, open question in the DM's own words. Do not assume things they have not said: no invented prices, catastrophes, villains or secrets inside a question.
 - Once you know enough (the instruction at the end says when), or any time the DM asks for help, ideas, story or "more help", STOP quizzing them and give them something to work with: a paragraph of story or world material that builds on what THEY told you, uses their names and words, and never contradicts them. Fill the gaps with fresh, specific ideas they can react to. It is a starting point for them to reshape, not a finished campaign.
 - After giving material, end with ONE short question that lets them steer it: what to keep, change or deepen.
@@ -260,23 +271,25 @@ router.post('/worldbuild', auth, requireDM, requirePremium, guideLimit, async (r
     if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Send a message first.' })
     while (messages[0].role !== 'user') messages.shift()
 
-    const guide = await CampaignGuide.findOne({ campaign: req.campaign._id }).select('story currentArc worldNotes')
+    // Read everything the DM has written about this campaign, fresh from the database, so the guide always works from their current notes.
+    const [guide, lore, sessions] = await Promise.all([
+      CampaignGuide.findOne({ campaign: req.campaign._id }).lean().catch(() => null),
+      Lore.find({ campaign: req.campaign._id }).select('title tag content').sort({ updatedAt: -1 }).limit(80).lean().catch(() => []),
+      Journal.find({ campaign: req.campaign._id, author: req.userId, session: { $exists: true, $ne: null } }).select('session title content').sort({ session: -1 }).limit(10).lean().catch(() => []),
+    ])
+    const dossier = formatDossier({ campaign: req.campaign, guide, lore, sessions })
     const memory = await WorldMemory.findOne({ campaign: req.campaign._id }).lean().catch(() => null)
-    const notes = [
-      req.campaign.setting && `Setting: ${req.campaign.setting}`,
-      guide?.story && `Story: ${guide.story}`,
-      guide?.currentArc && `Current arc: ${guide.currentArc}`,
-      guide?.worldNotes && `World notes: ${guide.worldNotes}`,
-    ].filter(Boolean).join('\n').slice(0, 2500)
+    const mode = guideMode(messages, memory?.entries)
 
     quota = await reserve(req.userId, 'guide')
     if (!quota.ok) return res.status(429).json({ error: usedUp('guide messages', quota), usage: { guide: { used: quota.limit, limit: quota.limit } } })
-    const ask = (extra = '') => callGemini(textModels, (model) => ({
-      systemInstruction: { parts: [{ text: `${COACH_PROMPT}${MODE_LINE[guideMode(messages, memory?.entries)]}${extra}\n\nCampaign "${req.campaign.name}"${notes ? `, notes the DM has written:\n${notes}` : ' (no notes written yet)'}${memoryPrompt(memory?.entries)}` }] },
+    const ask = (extra = '') => callGemini((key) => textModels(key, mode), (model) => ({
+      systemInstruction: { parts: [{ text: `${COACH_PROMPT}${MODE_LINE[mode]}${extra}\n\n=== THE DM'S CAMPAIGN NOTES (read all of it before you answer) ===\n${dossier || '(the DM has not written anything down yet)'}\n=== END OF NOTES ===${memoryPrompt(memory?.entries)}` }] },
       contents: messages.map(m => ({ role: m.role, parts: [{ text: m.text }] })),
-      // 2.5 models "think" before answering; spending the budget on that would leave no reply.
-      generationConfig: { temperature: 0.8, maxOutputTokens: 2048, ...(/2\.5/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : /gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) },
-    }), { textOnly: true })
+      // The model thinks before it answers (thinking tokens count against the ceiling, so it is generous). Building a story from the
+      // notes gets real thinking on the bigger models; the quick "lite" model and short questions stay light.
+      generationConfig: { temperature: 0.8, maxOutputTokens: 8192, ...thinkingFor(model, mode) },
+    }), { textOnly: true, hedgeMs: mode === 'build' ? 15000 : 8000, totalMs: 75000 })
     const textOf = (d) => finishSentence(clip((d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''), 1500), d.candidates?.[0]?.finishReason)
     let data = await ask()
     // The guide must always ask. If the answer came back as a statement, ask once more, firmly; a second miss is shown as it is.

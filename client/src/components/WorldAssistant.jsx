@@ -57,7 +57,7 @@ export default function WorldAssistant({ campaignId, onClose }) {
           </div>
         )}
         {messages.map(bubble)}
-        {busy && <div style={{ alignSelf: 'flex-start', fontSize: 12, color: 'var(--text-3)' }}>Thinking of a question… you can keep working, it will be here when you're back.</div>}
+        {busy && <div style={{ alignSelf: 'flex-start', fontSize: 12, color: 'var(--text-3)' }}>Reading your campaign notes and thinking it over… this can take a few seconds. You can keep working, it will be here when you're back.</div>}
         {error && (
           <div role="alert" style={{ fontSize: 12, color: 'var(--red)' }}>
             {error}
