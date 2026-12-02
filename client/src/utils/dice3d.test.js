@@ -85,6 +85,24 @@ test('a throw starts where the die is, ends at the target, and goes up before it
   assert.ok(last)
 })
 
+test('a first throw falls in from above the tray, with no toss upward first', () => {
+  const keys = throwPath({ x: 0, y: -600 }, { x: 150, y: 90 }, 300, { drop: true })
+  assert.deepEqual(samplePath(keys, 0), { x: 0, y: -600 })
+  let prev = -Infinity
+  for (let u = 0; u <= 0.5; u += 0.05) { const y = samplePath(keys, u).y; assert.ok(y >= prev - 1e-9, 'only ever moves down until it hits'); prev = y }
+})
+
+test('every die lands exactly square on to the camera, with no tilt', () => {
+  for (const kind of DIE_KINDS) {
+    const { faces } = buildDie3D(kind)
+    for (const f of faces) {
+      const q = faceQuaternion(faces, f.num, kind)
+      assert.ok(f.n.clone().applyQuaternion(q).z > 0.999999, `${kind} face ${f.num} faces straight at the camera`)
+      assert.ok(f.up.clone().applyQuaternion(q).y > 0.999999, 'and is upright')
+    }
+  }
+})
+
 test('a tumble starts at the current orientation and always lands exactly on the chosen face', () => {
   const { faces } = buildDie3D('d20')
   const start = faceQuaternion(faces, 3), final = faceQuaternion(faces, 17)

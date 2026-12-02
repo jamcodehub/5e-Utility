@@ -9,9 +9,9 @@ export const CELL = 256
 
 // How big each kind's number is, as a share of the face's own square (tuned per shape).
 export const FONT = { d4: 0.3, d6: 0.5, d8: 0.32, d10: 0.28, d12: 0.3, d20: 0.34 }
-// A cube or tetrahedron lying face-on looks flat, so each rests slightly tilted to show its neighbouring faces: [x, y] in radians.
-export const TILT = { d4: [-0.78, 0.85], d6: [-0.42, 0.5] }
-export const DEFAULT_TILT = [-0.16, 0.24]
+// A die lands facing straight at the camera, upright: no tilt. (Per-kind [x, y] tilts in radians can be added here.)
+export const TILT = {}
+export const DEFAULT_TILT = [0, 0]
 
 // Builds a die. Returns the geometry plus, per face, the frame the viewer would see it in:
 //   n = outward normal, up = the way the number reads upward, right = up x n (so it reads left to right), num, S, k.
@@ -57,12 +57,15 @@ export function faceQuaternion(faces, num, kind = 'd20') {
 
 // Where on the tray and how tall: keyframes (in pixels from the tray's centre) for a throw that is tossed up, slams the wall,
 // rebounds and settles with two small hops. `offset` is 0..1 through the throw; `ease` shapes the segment that starts there.
-export function throwPath(from, target, extent) {
+// With `drop` the die starts above the tray (a first throw: it was not on the board) and simply falls in.
+export function throwPath(from, target, extent, { drop = false } = {}) {
   const bx = -Math.sign(target.x || 1) * Math.min(46, Math.abs(target.x)), by = -Math.sign(target.y || 1) * Math.min(34, Math.abs(target.y))
   const at = (k, hop = 0) => ({ x: target.x + bx * k, y: target.y + by * k - hop })
+  const start = drop
+    ? [{ o: 0, ...from, ease: 'in' }]
+    : [{ o: 0, ...from, ease: 'out' }, { o: 0.2, x: from.x + (target.x - from.x) * 0.2, y: Math.min(from.y, target.y) - extent * 0.55, ease: 'in' }]
   return [
-    { o: 0, ...from, ease: 'out' },
-    { o: 0.2, x: from.x + (target.x - from.x) * 0.2, y: Math.min(from.y, target.y) - extent * 0.55, ease: 'in' },
+    ...start,
     { o: 0.52, ...at(0), ease: 'out' },
     { o: 0.68, ...at(0.6, 46), ease: 'in' },
     { o: 0.8, ...at(1), ease: 'out' },

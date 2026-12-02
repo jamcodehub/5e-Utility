@@ -98,7 +98,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
       cleanups.push(() => ro.disconnect())
 
       // ── the dice ──
-      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
       const dice = models.map((m, i) => {
         const { geometry, faces } = buildDie3D(m.kind)
         const sides = faces.length
@@ -116,12 +115,13 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
         ringA.rotation.x = 1.32; ringB.rotation.set(1.18, 0.3, 0)
         const float = new Group(), holder = new Group()
         float.add(holder); holder.add(mesh, ringA, ringB); scene.add(float)
+        float.visible = false // nothing is on the board until the die is rolled
         const d = {
           pal, m, faces, sides, geometry, atlas, mat, mesh, edges, ringA, ringB, float, holder,
           pos: { x: 0, y: 0 },                                  // px from the tray's centre (screen y points down)
           q: faceQuaternion(faces, m.rest || 1, m.kind),         // current orientation (resting on face 1, or the model's own resting face)
           anim: null, fx: { emissive: 0, emissiveTo: 0, rings: 0, ringsTo: 0, dim: 1, dimTo: 1 },
-          rolled: false, phase: i * 1.7,
+          rolled: false,
         }
         return d
       })
@@ -165,8 +165,11 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
             }
             else { const a = Math.random() * Math.PI * 2; tx = Math.round(Math.cos(a) * maxX); ty = Math.round(Math.sin(a) * maxY) }
             const final = faceQuaternion(d.faces, num, d.m.kind)
-            d.anim = { t0: now, dur: duration, path: throwPath({ ...d.pos }, { x: tx, y: ty }, Math.max(60, H * 0.5)), spin: tumble(d.q, final), final, num }
-            d.rolled = true
+            // The first throw of a die: nothing was on the board, so it falls in from above the tray. Later throws start where it lies.
+            const first = !d.rolled
+            const from = first ? { x: Math.round(tx * 0.5), y: -(H / 2 + dieHalfPx * 2.5) } : { ...d.pos }
+            d.anim = { t0: now, dur: duration, path: throwPath(from, { x: tx, y: ty }, Math.max(60, H * 0.5), { drop: first }), spin: tumble(d.q, final), final, num }
+            d.rolled = true; d.float.visible = true
             d.fx.emissiveTo = 0; d.fx.ringsTo = 0; d.fx.dimTo = 1
           })
         },
@@ -195,11 +198,8 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           const f = d.fx, k = 0.12
           f.emissive += (f.emissiveTo - f.emissive) * k; f.rings += (f.ringsTo - f.rings) * k; f.dim += (f.dimTo - f.dim) * k
           const s = dieHalfPx * upp
-          // a very gentle idle sway while it rests (none during a throw); the number stays easy to read
-          const calm = reduce ? 0 : d.anim ? 0 : 1
-          d.float.rotation.x = Math.sin(t * 0.6 + d.phase) * 0.05 * calm
-          d.float.rotation.y = Math.sin(t * 0.45 + d.phase) * 0.08 * calm
-          d.float.position.set(d.pos.x * upp, -d.pos.y * upp + (reduce ? 0 : Math.sin(t * 1.1 + d.phase) * 0.04) * calm, 0)
+          // it sits where it landed, perfectly still, like a real die on a table
+          d.float.position.set(d.pos.x * upp, -d.pos.y * upp, 0)
           d.float.scale.setScalar(1)
           d.holder.scale.setScalar(s)
           d.mesh.quaternion.copy(d.q)
