@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useTheme } from '../context/ThemeContext'
-import { buildDie, faceMatrix, restTransform, randomSpin, percentile } from '../utils/diceGeometry'
+import { percentile, sidesOf } from '../utils/diceGeometry'
 import { rollDie } from '../utils/dice'
+import Dice3D from '../components/Dice3D'
 
-// ---- True 3D dice: every die is a set of flat faces (see utils/diceGeometry.js) ----
-const DIE = 60 // size of the box a die lives in, in px
+// ---- True 3D dice drawn with three.js (components/Dice3D.jsx). This page chooses every result; the 3D scene throws the dice
+// and lands each one on the number it was given. ----
 
 // What the picker offers. d% is two d10s: a "tens" die (00-90) and a "units" die (0-9).
 const CHOICES = [
@@ -15,21 +16,10 @@ const tensLabel = n => String((n % 10) * 10).padStart(2, '0')
 const unitsLabel = n => String(n % 10)
 const plainLabel = n => String(n)
 const modelsFor = id => (id === 'd100'
-  ? [{ kind: 'd10', label: tensLabel, key: 'tens' }, { kind: 'd10', label: unitsLabel, key: 'units' }]
+  ? [{ kind: 'd10', label: tensLabel, key: 'tens', rest: 10 }, { kind: 'd10', label: unitsLabel, key: 'units' }] // at rest it reads 00 + 1 = 1, like the Result box
   : [{ kind: id, label: plainLabel, key: id }])
 // d% result: tens die (0, 10 ... 90) + units die (0-9); 00 + 0 counts as 100.
 const combine = (id, faces) => (id === 'd100' ? percentile(faces[0], faces[1]) : faces[0])
-// number size relative to the face's square, tuned per shape
-const FONT = { d4: 0.3, d6: 0.5, d8: 0.32, d10: 0.28, d12: 0.3, d20: 0.34 }
-
-// A cube or tetrahedron lying face-on looks flat, so it rests with a slight tilt that shows its top and side faces.
-const TILT = { d4: 'rotateX(-18deg) rotateY(16deg) ', d6: 'rotateX(-16deg) rotateY(20deg) ' }
-const restOf = (kind, faces, num) => `${TILT[kind] || ''}${restTransform(faces, num)}`
-
-const faceCache = {}
-const facesOf = kind => (faceCache[kind] ||= buildDie(kind, DIE))
-
-const OFFSCREEN = 'translate(0px, -400px) rotate(0deg)'
 const KIND_KEY = 'll_dice_kind'
 const streakKey = id => (id === 'd20' ? 'll_dice_streaks' : `ll_dice_streaks_${id}`) // d20 keeps its original key
 const loadStreaks = id => {
@@ -42,11 +32,10 @@ const loadKind = () => {
 }
 
 export default function Dice() {
-  const { theme, lightMode } = useTheme()
+  const { theme } = useTheme()
   const isClassic = theme === 'light' || theme === 'classic'
-  // Same rule the shell uses: dark UI gets a light die, light UI gets a dark one, both tinted by the theme accent.
-  const darkUI = theme !== 'light' && (!lightMode || theme === 'dark')
-  const boardRef = useRef(null)
+  const scene = useRef(null)    // the 3D scene: roll() throws the dice, land() plays the landing effect
+  const [noGL, setNoGL] = useState(false) // this browser cannot draw 3D; rolling still works, without the picture
   const [die, setDie] = useState(loadKind)
   const choice = CHOICES.find(c => c.id === die)
   const models = useMemo(() => modelsFor(die), [die])
@@ -56,17 +45,13 @@ export default function Dice() {
   const [showConfetti, setShowConfetti] = useState(false)
   const [showRain, setShowRain] = useState(false)
   const [sink, setSink] = useState(false)
-  const dieRefs = useRef([])   // the 3D bodies
-  const wrapRefs = useRef([])  // the boxes that fly around the tray
   const run = useRef({ value: null, count: 0 })
   const [best, setBest] = useState(() => loadStreaks(die))
-  const [places, setPlaces] = useState(() => modelsFor(die).map(() => OFFSCREEN))
   const timers = useRef([])
 
-  // Choosing another die resets the tray: the new die waits above the tray until you roll.
+  // Choosing another die resets the tray: the new die pops in at the centre until you roll.
   useEffect(() => {
     timers.current.forEach(clearTimeout); timers.current = []
-    setPlaces(modelsFor(die).map(() => OFFSCREEN))
     setResult(null); setDisplayValue(1); setSink(false); setShowConfetti(false); setShowRain(false)
     setBest(loadStreaks(die)); run.current = { value: null, count: 0 }; setRolling(false)
     try { localStorage.setItem(KIND_KEY, die) } catch { /* ignore */ }
@@ -92,52 +77,13 @@ export default function Dice() {
     setShowConfetti(false)
     setSink(false)
 
-    // Measure the actual tray so the throw distance is always relative to real pixel dimensions.
-    const rect = boardRef.current?.getBoundingClientRect()
-    const dieSize = DIE * 1.9
-    const maxX = rect ? (rect.width - dieSize) / 2 - 6 : 300
-    const maxY = rect ? (rect.height - dieSize) / 2 - 6 : 200
-
     // each die lands on a random face (crypto RNG, same as the rest of the site)
-    const faces = models.map(m => rollDie(facesOf(m.kind).length))
+    const faces = models.map(m => rollDie(sidesOf(m.kind)))
     const finalValue = combine(die, faces)
     const duration = Math.floor(Math.random() * 500) + 550 // fast, forceful throw
 
-    const nextPlaces = models.map((m, i) => {
-      const f = facesOf(m.kind)
-      const body = dieRefs.current[i], wrap = wrapRefs.current[i]
-      if (!body || !wrap) return OFFSCREEN
-      // Tumble through random orientations and settle with the rolled face toward the viewer.
-      const restNow = body.style.transform || 'none'
-      const restNext = restOf(m.kind, f, faces[i])
-      body.animate(
-        [{ transform: restNow }, ...Array.from({ length: 5 }, () => ({ transform: randomSpin() })), { transform: restNext }],
-        { duration: duration + 150, easing: 'cubic-bezier(.3,.6,.4,1)' },
-      )
-      body.style.transform = restNext
-
-      // Slam into a wall/corner. Two dice (d%) go to opposite halves of the tray so they never land on each other.
-      const angle = Math.random() * Math.PI * 2
-      let tx = Math.round(Math.cos(angle) * maxX), ty = Math.round(Math.sin(angle) * maxY)
-      if (models.length > 1) {
-        const side = i === 0 ? -1 : 1
-        tx = Math.round(side * (0.5 + Math.random() * 0.45) * maxX)
-        ty = Math.round((Math.random() * 2 - 1) * maxY)
-      }
-      // drops in from above, hits the wall, rebounds and settles with two small hops
-      const bx = -Math.sign(tx || 1) * Math.min(46, Math.abs(tx)), by = -Math.sign(ty || 1) * Math.min(34, Math.abs(ty))
-      const at = (k, hop = 0) => `translate(${tx + bx * k}px, ${ty + by * k - hop}px)`
-      wrap.animate([
-        { transform: `translate(0px, ${-(maxY + 220)}px)`, offset: 0, easing: 'cubic-bezier(.4,0,.9,.6)' },
-        { transform: at(0), offset: 0.5, easing: 'cubic-bezier(.2,.6,.4,1)' },
-        { transform: at(0.6, 46), offset: 0.68, easing: 'ease-in' },
-        { transform: at(1), offset: 0.8, easing: 'cubic-bezier(.2,.6,.4,1)' },
-        { transform: at(1.12, 16), offset: 0.9, easing: 'ease-in' },
-        { transform: at(1.2), offset: 1 },
-      ], { duration: duration + 150 })
-      return at(1.2)
-    })
-    setPlaces(nextPlaces)
+    // The 3D scene tumbles each die through random orientations, slams it into the tray's wall and settles it on its face.
+    scene.current?.roll(faces, duration + 150)
 
     // flicker display while throwing
     const sides = choice.sides
@@ -153,6 +99,8 @@ export default function Dice() {
     timers.current.push(setTimeout(() => {
       setDisplayValue(finalValue)
       setResult(finalValue)
+      // the landing: every die settles with a pop; a natural 20 also lights up with its rings, a natural 1 dims
+      scene.current?.land(die === 'd20' && finalValue === 20 ? 'crit' : die === 'd20' && finalValue === 1 ? 'fail' : 'land')
       // the natural 20 / natural 1 celebrations belong to the d20
       if (die === 'd20' && finalValue === 20) setShowConfetti(true)
       if (die === 'd20' && finalValue === 1) { setSink(true); setShowRain(true) }
@@ -181,10 +129,6 @@ export default function Dice() {
           .dice-tray { flex:1; min-width:0; position:relative; }
           .board-shell { width: 100%; height: 100%; background: rgba(255,255,255,0.02); border: 2px solid rgba(255,255,255,0.07); border-radius: 32px; position: relative; overflow: hidden; display:flex; align-items:center; justify-content:center; box-shadow: inset 0 12px 34px rgba(0,0,0,0.28); }
           .board-shell::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,0.02), transparent 26%, transparent 74%, rgba(255,255,255,0.01)); pointer-events:none; }
-          .d20-spot { position: absolute; inset: 0; display:flex; align-items:center; justify-content:center; pointer-events:none; }
-          .d20 { position:absolute; left:calc(50% - ${DIE / 2}px); top:calc(50% - ${DIE / 2}px); display:flex; align-items:center; justify-content:center; width:${DIE}px; height:${DIE}px; perspective:700px; filter: drop-shadow(0 14px 10px rgba(0,0,0,0.35)); }
-          .die3d { position:relative; width:100%; height:100%; transform-style:preserve-3d; }
-          .die-face { position:absolute; display:flex; align-items:center; justify-content:center; backface-visibility:hidden; font-family: 'Alegreya',Georgia,serif; font-weight:700; box-sizing:border-box; }
           .streaks { position:absolute; top:12px; right:16px; z-index:2; max-width:55%; text-align:right; font-size:11px; letter-spacing:.04em; color:var(--text-3); opacity:.8; pointer-events:auto; cursor:default; }
           .streaks b { color:var(--text-2); font-weight:600; }
           .dice-controls { display:flex; justify-content:stretch; align-items:stretch; gap:20px; width:100%; max-width:1280px; margin:0 auto; }
@@ -224,7 +168,7 @@ export default function Dice() {
         </div>
 
         <div className="dice-tray">
-          <div className="board-shell" ref={boardRef}>
+          <div className="board-shell">
             <div className="streaks" title={`Best consecutive repeats of each number\n${Array.from({ length: Math.min(choice.sides, 20) }, (_, i) => `${i + 1}: ${best[i + 1] || 0}`).join('  ')}`}>
               {(() => {
                 const top = Object.entries(best).filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1] || x[0] - y[0]).slice(0, 6)
@@ -233,34 +177,8 @@ export default function Dice() {
                   : 'Best streaks: none yet'
               })()}
             </div>
-            <div className="d20-spot">
-              {models.map((m, i) => {
-                const faces = facesOf(m.kind)
-                return (
-                  <div key={`${die}-${m.key}`} className="d20" ref={el => { wrapRefs.current[i] = el }} style={{ transform: places[i] || OFFSCREEN, transition: 'transform 0ms' }}>
-                    <div className="die3d" ref={el => { dieRefs.current[i] = el }} style={{ transform: restOf(m.kind, faces, faces.length) }}>
-                      {faces.map((f, k) => (
-                        <div
-                          key={k}
-                          className="die-face"
-                          style={{
-                            width: f.S, height: f.S, left: (DIE - f.S) / 2, top: (DIE - f.S) / 2,
-                            clipPath: f.clip || undefined,
-                            transform: `${faceMatrix(f)} scale(1.012)`,
-                            fontSize: Math.round(f.S * FONT[m.kind]),
-                            background: darkUI
-                              ? `color-mix(in srgb, var(--gold) ${16 + ((k * 7) % 5) * 5}%, #f4f1e8)`
-                              : `color-mix(in srgb, var(--gold) ${34 + ((k * 7) % 5) * 7}%, #14110c)`,
-                            color: darkUI ? 'color-mix(in srgb, var(--gold) 35%, #120f08)' : 'color-mix(in srgb, var(--gold) 20%, #f8f3e6)',
-                            textDecoration: f.num === 6 || f.num === 9 ? 'underline' : 'none',
-                          }}
-                        >{m.label(f.num)}</div>
-                      ))}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            <Dice3D key={die} ref={scene} models={models} onUnsupported={() => setNoGL(true)} />
+            {noGL && <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center', color: 'var(--text-3)', fontSize: 13, lineHeight: 1.6 }}>Your browser cannot draw the 3D dice, but rolling still works. The result shows below.</div>}
 
             {showConfetti && (
               <div className="confetti-overlay">
