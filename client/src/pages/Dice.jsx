@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useTheme } from '../context/ThemeContext'
+import { dicePalette, parseColor } from '../utils/dicePalette'
 import { percentile, sidesOf } from '../utils/diceGeometry'
 import { rollDie } from '../utils/dice'
 import Dice3D from '../components/Dice3D'
@@ -32,7 +33,13 @@ const loadKind = () => {
 }
 
 export default function Dice() {
-  const { theme } = useTheme()
+  const { theme, lightMode } = useTheme()
+  // Same rule the shell uses: a dark UI gets a light die, a light UI gets a dark one, both tinted by the theme's accent.
+  const darkUI = theme !== 'light' && (!lightMode || theme === 'dark')
+  const readPalette = () => dicePalette(parseColor(getComputedStyle(document.documentElement).getPropertyValue('--gold')), darkUI)
+  const [palette, setPalette] = useState(readPalette)
+  // The theme sets --gold after this page renders, so read it once the change has been applied.
+  useEffect(() => { const id = requestAnimationFrame(() => setPalette(p => { const n = readPalette(); return n.key === p.key ? p : n })); return () => cancelAnimationFrame(id) }, [theme, lightMode]) // eslint-disable-line react-hooks/exhaustive-deps
   const isClassic = theme === 'light' || theme === 'classic'
   const scene = useRef(null)    // the 3D scene: roll() throws the dice, land() plays the landing effect
   const [noGL, setNoGL] = useState(false) // this browser cannot draw 3D; rolling still works, without the picture
@@ -177,7 +184,7 @@ export default function Dice() {
                   : 'Best streaks: none yet'
               })()}
             </div>
-            <Dice3D key={die} ref={scene} models={models} onUnsupported={() => setNoGL(true)} />
+            <Dice3D key={die} ref={scene} models={models} palette={palette} onUnsupported={() => setNoGL(true)} />
             {noGL && <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center', color: 'var(--text-3)', fontSize: 13, lineHeight: 1.6 }}>Your browser cannot draw the 3D dice, but rolling still works. The result shows below.</div>}
 
             {showConfetti && (
