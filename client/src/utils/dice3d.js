@@ -55,22 +55,23 @@ export function faceQuaternion(faces, num, kind = 'd20') {
   return new Quaternion().setFromEuler(new Euler(tx, ty, 0)).multiply(qFace)
 }
 
-// Where on the tray and how tall: keyframes (in pixels from the tray's centre) for a throw that is tossed up, slams the wall,
-// rebounds and settles with two small hops. `offset` is 0..1 through the throw; `ease` shapes the segment that starts there.
-// With `drop` the die starts above the tray (a first throw: it was not on the board) and simply falls in.
+// The path of a throw, as keyframes in pixels from the tray's centre. The die travels in one direction only: a straight line from
+// where it starts to the wall, slowing as it goes (or, on a first throw, falling in from above), then a small rebound back along the
+// way it came and two tiny hops before it settles. It never swings back across the tray. `offset` is 0..1 through the throw.
 export function throwPath(from, target, extent, { drop = false } = {}) {
-  const bx = -Math.sign(target.x || 1) * Math.min(46, Math.abs(target.x)), by = -Math.sign(target.y || 1) * Math.min(34, Math.abs(target.y))
-  const at = (k, hop = 0) => ({ x: target.x + bx * k, y: target.y + by * k - hop })
-  const start = drop
-    ? [{ o: 0, ...from, ease: 'in' }]
-    : [{ o: 0, ...from, ease: 'out' }, { o: 0.2, x: from.x + (target.x - from.x) * 0.2, y: Math.min(from.y, target.y) - extent * 0.55, ease: 'in' }]
+  const dx = target.x - from.x, dy = target.y - from.y, dist = Math.hypot(dx, dy) || 1
+  const reb = Math.min(22, dist * 0.16) // how far it bounces back off the wall
+  const rx = -(dx / dist) * reb, ry = -(dy / dist) * reb
+  const hop = Math.min(26, extent * 0.08)
+  const at = (k, lift = 0) => ({ x: target.x + rx * k, y: target.y + ry * k - lift })
   return [
-    ...start,
-    { o: 0.52, ...at(0), ease: 'out' },
-    { o: 0.68, ...at(0.6, 46), ease: 'in' },
-    { o: 0.8, ...at(1), ease: 'out' },
-    { o: 0.9, ...at(1.12, 16), ease: 'in' },
-    { o: 1, ...at(1.2) },
+    { o: 0, ...from, ease: drop ? 'in' : 'out' },
+    { o: 0.5, ...at(0), ease: 'out' },
+    { o: 0.62, ...at(0.7, hop), ease: 'in' },
+    { o: 0.74, ...at(1), ease: 'out' },
+    { o: 0.84, ...at(1.05, hop * 0.35), ease: 'in' },
+    { o: 0.92, ...at(1.1), ease: 'out' },
+    { o: 1, ...at(1.1) },
   ]
 }
 

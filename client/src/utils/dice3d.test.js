@@ -74,15 +74,23 @@ test('a number that does not exist is an error, not a silent wrong face', () => 
 
 test('the atlas is big enough for a d20', () => { assert.ok(COLS * ROWS >= 20 && CELL >= 128) })
 
-test('a throw starts where the die is, ends at the target, and goes up before it comes down', () => {
+test('a throw starts where the die is and ends at the wall it was thrown at', () => {
   const keys = throwPath({ x: 10, y: 20 }, { x: 200, y: -80 }, 300)
   assert.deepEqual(samplePath(keys, 0), { x: 10, y: 20 })
   const end = samplePath(keys, 1)
-  assert.ok(Math.abs(end.x - (200 + (-46) * 1.2)) < 1e-9 || Math.abs(end.x) > 100, 'ends against the wall it was thrown at')
-  assert.ok(samplePath(keys, 0.2).y < Math.min(20, -80), 'tossed up (screen y decreases) before it falls')
-  let last = samplePath(keys, 0)
-  for (let u = 0.05; u <= 1.0001; u += 0.05) { const p = samplePath(keys, u); assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y)); last = p }
-  assert.ok(last)
+  assert.ok(Math.hypot(end.x - 200, end.y + 80) < 30, 'settles within a short way of the wall')
+  for (let u = 0; u <= 1.0001; u += 0.05) { const p = samplePath(keys, u); assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y)) }
+})
+
+test('the die only ever travels toward the wall, then rebounds a little: it never swings back across the tray', () => {
+  for (const [from, target] of [[{ x: 0, y: 0 }, { x: -300, y: 40 }], [{ x: 250, y: -80 }, { x: -300, y: 120 }], [{ x: -120, y: 90 }, { x: 310, y: -20 }], [{ x: 0, y: -600 }, { x: 100, y: 200 }]]) {
+    const keys = throwPath(from, target, 300)
+    let prev = Math.hypot(from.x - target.x, from.y - target.y)
+    for (let u = 0.02; u <= 0.5; u += 0.02) { const p = samplePath(keys, u); const d = Math.hypot(p.x - target.x, p.y - target.y); assert.ok(d <= prev + 1e-6, 'gets closer to the wall until it hits'); prev = d }
+    let far = 0
+    for (let u = 0.5; u <= 1.0001; u += 0.02) { const p = samplePath(keys, u); far = Math.max(far, Math.hypot(p.x - target.x, p.y - target.y)) }
+    assert.ok(far < 45, `the rebound is small (${far.toFixed(0)}px), not a swing back across the tray`)
+  }
 })
 
 test('a first throw falls in from above the tray, with no toss upward first', () => {

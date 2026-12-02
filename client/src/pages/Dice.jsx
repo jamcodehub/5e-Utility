@@ -49,7 +49,6 @@ export default function Dice() {
   const [rolling, setRolling] = useState(false)
   const [result, setResult] = useState(null)
   const [displayValue, setDisplayValue] = useState(1)
-  const [showConfetti, setShowConfetti] = useState(false)
   const [showRain, setShowRain] = useState(false)
   const [sink, setSink] = useState(false)
   const run = useRef({ value: null, count: 0 })
@@ -59,17 +58,11 @@ export default function Dice() {
   // Choosing another die resets the tray: the new die pops in at the centre until you roll.
   useEffect(() => {
     timers.current.forEach(clearTimeout); timers.current = []
-    setResult(null); setDisplayValue(1); setSink(false); setShowConfetti(false); setShowRain(false)
+    setResult(null); setDisplayValue(1); setSink(false); setShowRain(false)
     setBest(loadStreaks(die)); run.current = { value: null, count: 0 }; setRolling(false)
     try { localStorage.setItem(KIND_KEY, die) } catch { /* ignore */ }
   }, [die])
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
-
-  useEffect(() => {
-    if (!showConfetti) return
-    const timeout = setTimeout(() => setShowConfetti(false), 1200)
-    return () => clearTimeout(timeout)
-  }, [showConfetti])
 
   useEffect(() => {
     if (!showRain) return
@@ -81,7 +74,6 @@ export default function Dice() {
     if (rolling) return
     setRolling(true)
     setResult(null)
-    setShowConfetti(false)
     setSink(false)
 
     // each die lands on a random face (crypto RNG, same as the rest of the site)
@@ -109,7 +101,6 @@ export default function Dice() {
       // the landing: every die settles with a pop; a natural 20 also lights up with its rings, a natural 1 dims
       scene.current?.land(die === 'd20' && finalValue === 20 ? 'crit' : die === 'd20' && finalValue === 1 ? 'fail' : 'land')
       // the natural 20 / natural 1 celebrations belong to the d20
-      if (die === 'd20' && finalValue === 20) setShowConfetti(true)
       if (die === 'd20' && finalValue === 1) { setSink(true); setShowRain(true) }
       const r = run.current
       r.count = r.value === finalValue ? r.count + 1 : 1
@@ -157,9 +148,6 @@ export default function Dice() {
             .dice-btn { padding: 22px 14px; font-size: 17px; border-radius: 20px; min-height: 64px; }
             .dice-roll-btn { flex: 1.15 1 0; }
           }
-          .confetti-overlay { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:9999; }
-          .confetti-piece { position:absolute; background:white; opacity:0.95; border-radius: 3px; animation: confetti-up 1200ms cubic-bezier(.2,.9,.2,1) forwards; }
-          @keyframes confetti-up { 0%{ transform: translateY(0) rotate(0); opacity:1 } 100%{ transform: translateY(-120vh) rotate(720deg); opacity:0 } }
           .rain-overlay { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:9998 }
           .rain-drop { position:absolute; background:linear-gradient(180deg, rgba(173,216,230,0.98), rgba(173,216,230,0.7)); opacity:0.95; border-radius: 2px; animation: rain-fall 900ms linear forwards; }
           @keyframes rain-fall { 0%{ transform: translateY(0) rotate(0); opacity:1 } 100%{ transform: translateY(120vh) rotate(30deg); opacity:0.04 } }
@@ -186,17 +174,6 @@ export default function Dice() {
             </div>
             <Dice3D key={die} ref={scene} models={models} palette={palette} onUnsupported={() => setNoGL(true)} />
             {noGL && <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: 24, textAlign: 'center', color: 'var(--text-3)', fontSize: 13, lineHeight: 1.6 }}>Your browser cannot draw the 3D dice, but rolling still works. The result shows below.</div>}
-
-            {showConfetti && (
-              <div className="confetti-overlay">
-                {[...Array(28)].map((_, idx) => {
-                  const left = Math.floor(Math.random() * 100)
-                  const delay = Math.floor(Math.random() * 500)
-                  const size = Math.floor(Math.random() * 10) + 6
-                  return <div key={idx} className="confetti-piece" style={{ left: `${left}%`, bottom: '-10%', width: size + 'px', height: size * 1.6 + 'px', animationDelay: `${delay}ms` }} />
-                })}
-              </div>
-            )}
 
             {showRain && (
               <div className="rain-overlay">

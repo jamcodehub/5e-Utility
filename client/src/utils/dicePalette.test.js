@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseColor, mixRgb, dicePalette } from './dicePalette.js'
+import { parseColor, mixRgb, dicePalette, confettiColors } from './dicePalette.js'
 
 const lum = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b
 
@@ -34,6 +34,14 @@ test('the die takes the theme\'s accent colour, so another theme gives another c
   assert.ok(red[0] > red[2], 'red theme: red-tinted')
   assert.ok(blue[2] > blue[0], 'blue theme: blue-tinted')
   assert.notEqual(dicePalette(parseColor('#e05030'), true).key, dicePalette(parseColor('#3060d0'), true).key)
+})
+
+test('confetti uses the theme colours, with white only on a dark UI where it can be seen', () => {
+  const gold = parseColor('#d4b15a')
+  const dark = confettiColors(dicePalette(gold, true)), light = confettiColors(dicePalette(gold, false))
+  assert.ok(dark.includes('#ffffff') && !light.includes('#ffffff'))
+  assert.ok(dark.length >= 6 && light.length >= 6)
+  assert.ok(confettiColors(dicePalette(parseColor('#3060d0'), true)).some(c => /^rgb\(\d+, \d+, (\d+)\)/.test(c)))
 })
 
 test('faces differ slightly from one another, the 20 is brighter, and a missing colour still gives a palette', () => {

@@ -1,14 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import {
   WebGLRenderer, Scene, PerspectiveCamera, PMREMGenerator, DirectionalLight, AmbientLight, Group, Mesh, MeshPhysicalMaterial, MeshBasicMaterial,
-  LineSegments, LineBasicMaterial, EdgesGeometry, TorusGeometry, CanvasTexture, Color, SRGBColorSpace, ACESFilmicToneMapping, MathUtils,
+  LineSegments, LineBasicMaterial, EdgesGeometry, CanvasTexture, Color, SRGBColorSpace, ACESFilmicToneMapping, MathUtils,
 } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { buildDie3D, faceQuaternion, throwPath, samplePath, tumble, COLS, ROWS, CELL, FONT } from '../utils/dice3d'
-import { css, hexOf } from '../utils/dicePalette'
+import { css, hexOf, confettiColors } from '../utils/dicePalette'
+import { fireConfetti } from '../utils/confetti'
 
 // The dice are real 3D objects drawn with three.js, in the look of the portfolio's d20 hero: a physical material with a clearcoat,
-// numbers from a texture atlas, edge lines, and two rings that appear when a die lands on a 20. Every colour
+// numbers from a texture atlas, edge lines, and a lit face plus a confetti burst when a die lands on a 20. Every colour
 // comes from `palette` (see utils/dicePalette.js), so the dice follow the site's theme.
 // The page decides every result first; this component only throws the dice and lands each on the number it was given.
 const VIEW_FOV = 35, CAM_Z = 7
@@ -110,22 +111,19 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
         const mesh = new Mesh(geometry, mat)
         const edges = new LineSegments(new EdgesGeometry(geometry), new LineBasicMaterial({ color: hexOf(pal.edge), transparent: true, opacity: pal.edgeOpacity }))
         edges.scale.setScalar(1.002); mesh.add(edges)
-        const ringMat = () => new MeshBasicMaterial({ color: hexOf(pal.accent), transparent: true, opacity: 0, depthWrite: false })
-        const ringA = new Mesh(new TorusGeometry(1.5, 0.008, 8, 200), ringMat()), ringB = new Mesh(new TorusGeometry(1.75, 0.005, 8, 200), ringMat())
-        ringA.rotation.x = 1.32; ringB.rotation.set(1.18, 0.3, 0)
         const float = new Group(), holder = new Group()
-        float.add(holder); holder.add(mesh, ringA, ringB); scene.add(float)
+        float.add(holder); holder.add(mesh); scene.add(float)
         float.visible = false // nothing is on the board until the die is rolled
         const d = {
-          pal, m, faces, sides, geometry, atlas, mat, mesh, edges, ringA, ringB, float, holder,
+          pal, m, faces, sides, geometry, atlas, mat, mesh, edges, float, holder,
           pos: { x: 0, y: 0 },                                  // px from the tray's centre (screen y points down)
           q: faceQuaternion(faces, m.rest || 1, m.kind),         // current orientation (resting on face 1, or the model's own resting face)
-          anim: null, fx: { emissive: 0, emissiveTo: 0, rings: 0, ringsTo: 0, dim: 1, dimTo: 1 },
+          anim: null, fx: { emissive: 0, emissiveTo: 0, dim: 1, dimTo: 1 },
           rolled: false,
         }
         return d
       })
-      cleanups.push(() => dice.forEach(d => { scene.remove(d.float); d.geometry.dispose(); d.atlas.dispose(); d.mat.dispose(); d.edges.geometry.dispose(); d.edges.material.dispose(); d.ringA.geometry.dispose(); d.ringB.geometry.dispose(); d.ringA.material.dispose(); d.ringB.material.dispose() }))
+      cleanups.push(() => dice.forEach(d => { scene.remove(d.float); d.geometry.dispose(); d.atlas.dispose(); d.mat.dispose(); d.edges.geometry.dispose(); d.edges.material.dispose(); }))
 
       // Resting places: one die in the middle, two (d%) side by side.
       function layoutResting() {
@@ -141,7 +139,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           d.pal = pal
           drawAtlas(d.atlas.image, d.m.kind, d.sides, d.m.label, pal); d.atlas.needsUpdate = true
           d.edges.material.color.set(hexOf(pal.edge)); d.edges.material.opacity = pal.edgeOpacity
-          d.ringA.material.color.set(hexOf(pal.accent)); d.ringB.material.color.set(hexOf(pal.accent))
         }
       }
       applyPalette(palRef.current)
@@ -170,13 +167,18 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
             const from = first ? { x: Math.round(tx * 0.5), y: -(H / 2 + dieHalfPx * 2.5) } : { ...d.pos }
             d.anim = { t0: now, dur: duration, path: throwPath(from, { x: tx, y: ty }, Math.max(60, H * 0.5), { drop: first }), spin: tumble(d.q, final), final, num }
             d.rolled = true; d.float.visible = true
-            d.fx.emissiveTo = 0; d.fx.ringsTo = 0; d.fx.dimTo = 1
+            d.fx.emissiveTo = 0; d.fx.dimTo = 1
           })
         },
         // Called when the throw has finished: 'crit' (a natural 20), 'fail' (a natural 1) or 'land'.
         land(effect) {
           dice.forEach(d => {
-            if (effect === 'crit') { d.fx.emissiveTo = 0.18; d.fx.ringsTo = 0.7 }
+            if (effect === 'crit') {
+              d.fx.emissiveTo = 0.18
+              // confetti out of the die, plus a cannon from each bottom corner of the tray
+              const r = canvas.getBoundingClientRect()
+              fireConfetti({ x: r.left + W / 2 + d.pos.x, y: r.top + H / 2 + d.pos.y, colors: confettiColors(d.pal), box: { left: r.left + 10, right: r.right - 10, bottom: r.bottom - 10 } })
+            }
             else if (effect === 'fail') { d.fx.dimTo = 0.5 }
             else d.fx.emissiveTo = 0 // a plain landing needs no effect
           })
@@ -185,7 +187,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
 
       const loop = (now) => {
         raf = requestAnimationFrame(loop)
-        const t = now / 1000
         for (const d of dice) {
           // throw in progress
           if (d.anim) {
@@ -196,7 +197,7 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           }
           // effects ease toward their targets
           const f = d.fx, k = 0.12
-          f.emissive += (f.emissiveTo - f.emissive) * k; f.rings += (f.ringsTo - f.rings) * k; f.dim += (f.dimTo - f.dim) * k
+          f.emissive += (f.emissiveTo - f.emissive) * k; f.dim += (f.dimTo - f.dim) * k
           const s = dieHalfPx * upp
           // it sits where it landed, perfectly still, like a real die on a table
           d.float.position.set(d.pos.x * upp, -d.pos.y * upp, 0)
@@ -205,10 +206,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           d.mesh.quaternion.copy(d.q)
           d.mat.emissiveIntensity = f.emissive
           d.mat.color.setScalar(f.dim)
-          d.ringA.material.opacity = f.rings; d.ringB.material.opacity = f.rings * 0.6
-          const rs = 0.6 + 0.4 * clamp01(f.rings / 0.7)
-          d.ringA.scale.setScalar(rs); d.ringB.scale.setScalar(rs)
-          d.ringA.rotation.z = t * 0.35; d.ringB.rotation.z = -t * 0.22
         }
         renderer.render(scene, camera)
       }

@@ -19,6 +19,13 @@ export const hexOf = (c) => `#${c.map(v => Math.max(0, Math.min(255, v)).toStrin
 const hex = (h) => parseColor(h)
 const FALLBACK_GOLD = [212, 177, 90]
 
+// The confetti colours: the theme's accent in a few shades, plus white on a dark UI (it would vanish on a light one).
+export function confettiColors(pal) {
+  const g = pal.gold, light = (p) => css(mixRgb(g, [255, 255, 255], p)), deep = (p) => css(mixRgb(g, [0, 0, 0], p))
+  const base = [light(100), light(70), light(45), deep(75), css(pal.accent), css(pal.hot(19))]
+  return pal.dark ? [...base, '#ffffff', '#ffffff'] : [...base, deep(55)]
+}
+
 // `gold` is [r, g, b]; `dark` is true when the UI is dark (so the die is light). Face i is 0-based.
 export function dicePalette(gold, dark) {
   const g = gold || FALLBACK_GOLD
