@@ -1,15 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import {
   WebGLRenderer, Scene, PerspectiveCamera, PMREMGenerator, DirectionalLight, AmbientLight, Group, Mesh, MeshPhysicalMaterial, MeshBasicMaterial,
-  LineSegments, LineBasicMaterial, EdgesGeometry, Sprite, SpriteMaterial, TorusGeometry, BufferGeometry, BufferAttribute, Points, PointsMaterial,
-  CanvasTexture, Color, SRGBColorSpace, ACESFilmicToneMapping, MathUtils,
+  LineSegments, LineBasicMaterial, EdgesGeometry, TorusGeometry, CanvasTexture, Color, SRGBColorSpace, ACESFilmicToneMapping, MathUtils,
 } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { buildDie3D, faceQuaternion, throwPath, samplePath, tumble, COLS, ROWS, CELL, FONT } from '../utils/dice3d'
 import { css, hexOf } from '../utils/dicePalette'
 
 // The dice are real 3D objects drawn with three.js, in the look of the portfolio's d20 hero: a physical material with a clearcoat,
-// numbers from a texture atlas, edge lines, a soft glow behind, and two rings that appear when a die lands on a 20. Every colour
+// numbers from a texture atlas, edge lines, and two rings that appear when a die lands on a 20. Every colour
 // comes from `palette` (see utils/dicePalette.js), so the dice follow the site's theme.
 // The page decides every result first; this component only throws the dice and lands each on the number it was given.
 const VIEW_FOV = 35, CAM_Z = 7
@@ -46,17 +45,6 @@ function buildAtlas(kind, count, label, pal) {
   return tex
 }
 
-// A white soft dot; each use tints it with the material's own colour, so it follows the theme.
-function softDot() {
-  const c = document.createElement('canvas'); c.width = c.height = 128
-  const g = c.getContext('2d'), grd = g.createRadialGradient(64, 64, 0, 64, 64, 64)
-  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = grd; g.fillRect(0, 0, 128, 128)
-  return new CanvasTexture(c)
-}
-
-const outElastic = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1)
-const outBack = (p) => 1 + 2.3 * Math.pow(p - 1, 3) + 1.3 * Math.pow(p - 1, 2)
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 
 const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, ref) {
@@ -95,16 +83,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
       const rim = new DirectionalLight('#ffffff', 1.4); rim.position.set(4, -2, -3)
       scene.add(key, rim, new AmbientLight('#ffffff', 0.5))
 
-      // Floating purple specks behind the dice
-      const COUNT = 220, sp = new Float32Array(COUNT * 3)
-      for (let i = 0; i < COUNT; i++) {
-        const r = 3 + Math.random() * 8, th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1)
-        sp.set([r * Math.sin(ph) * Math.cos(th), r * Math.sin(ph) * Math.sin(th) * 0.7, r * Math.cos(ph) - 4], i * 3)
-      }
-      const spGeo = new BufferGeometry(); spGeo.setAttribute('position', new BufferAttribute(sp, 3))
-      const specks = new Points(spGeo, new PointsMaterial({ size: 0.05, map: softDot(), color: '#ffffff', transparent: true, opacity: 0.4, depthWrite: false }))
-      scene.add(specks)
-
       let W = 1, H = 1, upp = 0.01 // canvas size in px, world units per pixel
       let dieHalfPx = 50
       const measure = () => {
@@ -133,23 +111,21 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
         const mesh = new Mesh(geometry, mat)
         const edges = new LineSegments(new EdgesGeometry(geometry), new LineBasicMaterial({ color: hexOf(pal.edge), transparent: true, opacity: pal.edgeOpacity }))
         edges.scale.setScalar(1.002); mesh.add(edges)
-        const glow = new Sprite(new SpriteMaterial({ map: softDot(), color: hexOf(pal.accent), transparent: true, depthWrite: false }))
-        glow.scale.setScalar(5); glow.position.z = -1.2
         const ringMat = () => new MeshBasicMaterial({ color: hexOf(pal.accent), transparent: true, opacity: 0, depthWrite: false })
         const ringA = new Mesh(new TorusGeometry(1.5, 0.008, 8, 200), ringMat()), ringB = new Mesh(new TorusGeometry(1.75, 0.005, 8, 200), ringMat())
         ringA.rotation.x = 1.32; ringB.rotation.set(1.18, 0.3, 0)
         const float = new Group(), holder = new Group()
-        float.add(holder); holder.add(glow, mesh, ringA, ringB); scene.add(float)
+        float.add(holder); holder.add(mesh, ringA, ringB); scene.add(float)
         const d = {
-          pal, m, faces, sides, geometry, atlas, mat, mesh, edges, glow, ringA, ringB, float, holder,
+          pal, m, faces, sides, geometry, atlas, mat, mesh, edges, ringA, ringB, float, holder,
           pos: { x: 0, y: 0 },                                  // px from the tray's centre (screen y points down)
           q: faceQuaternion(faces, m.rest || 1, m.kind),         // current orientation (resting on face 1, or the model's own resting face)
-          anim: null, fx: { emissive: 0, emissiveTo: 0, rings: 0, ringsTo: 0, glow: 0.4, dim: 1, dimTo: 1 },
-          pop: -1, intro: performance.now() + i * 120, rolled: false,
+          anim: null, fx: { emissive: 0, emissiveTo: 0, rings: 0, ringsTo: 0, dim: 1, dimTo: 1 },
+          rolled: false, phase: i * 1.7,
         }
         return d
       })
-      cleanups.push(() => dice.forEach(d => { scene.remove(d.float); d.geometry.dispose(); d.atlas.dispose(); d.mat.dispose(); d.edges.geometry.dispose(); d.edges.material.dispose(); d.glow.material.map.dispose(); d.glow.material.dispose(); d.ringA.geometry.dispose(); d.ringB.geometry.dispose(); d.ringA.material.dispose(); d.ringB.material.dispose() }))
+      cleanups.push(() => dice.forEach(d => { scene.remove(d.float); d.geometry.dispose(); d.atlas.dispose(); d.mat.dispose(); d.edges.geometry.dispose(); d.edges.material.dispose(); d.ringA.geometry.dispose(); d.ringB.geometry.dispose(); d.ringA.material.dispose(); d.ringB.material.dispose() }))
 
       // Resting places: one die in the middle, two (d%) side by side.
       function layoutResting() {
@@ -157,19 +133,15 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
       }
       layoutResting()
 
-      const mouse = { x: 0, y: 0, tx: 0, ty: 0 }
-      const onMove = (e) => { const r = canvas.getBoundingClientRect(); mouse.tx = ((e.clientX - r.left) / r.width) * 2 - 1; mouse.ty = ((e.clientY - r.top) / r.height) * 2 - 1 }
-      addEventListener('pointermove', onMove, { passive: true }); cleanups.push(() => removeEventListener('pointermove', onMove))
-
       // Repaints the dice and their effects in a new palette (a theme change).
       const applyPalette = (pal) => {
         if (!pal) return
-        specks.material.color.set(hexOf(pal.accent)); rim.color.set(hexOf(pal.accent))
+        rim.color.set(hexOf(pal.accent))
         for (const d of dice) {
           d.pal = pal
           drawAtlas(d.atlas.image, d.m.kind, d.sides, d.m.label, pal); d.atlas.needsUpdate = true
           d.edges.material.color.set(hexOf(pal.edge)); d.edges.material.opacity = pal.edgeOpacity
-          d.glow.material.color.set(hexOf(pal.accent)); d.ringA.material.color.set(hexOf(pal.accent)); d.ringB.material.color.set(hexOf(pal.accent))
+          d.ringA.material.color.set(hexOf(pal.accent)); d.ringB.material.color.set(hexOf(pal.accent))
         }
       }
       applyPalette(palRef.current)
@@ -194,18 +166,16 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
             else { const a = Math.random() * Math.PI * 2; tx = Math.round(Math.cos(a) * maxX); ty = Math.round(Math.sin(a) * maxY) }
             const final = faceQuaternion(d.faces, num, d.m.kind)
             d.anim = { t0: now, dur: duration, path: throwPath({ ...d.pos }, { x: tx, y: ty }, Math.max(60, H * 0.5)), spin: tumble(d.q, final), final, num }
-            d.rolled = true; d.pop = -1
+            d.rolled = true
             d.fx.emissiveTo = 0; d.fx.ringsTo = 0; d.fx.dimTo = 1
           })
         },
         // Called when the throw has finished: 'crit' (a natural 20), 'fail' (a natural 1) or 'land'.
         land(effect) {
-          const now = performance.now()
           dice.forEach(d => {
-            d.pop = now
             if (effect === 'crit') { d.fx.emissiveTo = 0.18; d.fx.ringsTo = 0.7 }
             else if (effect === 'fail') { d.fx.dimTo = 0.5 }
-            else d.fx.emissiveTo = 0 // a plain landing only gets the settle pop
+            else d.fx.emissiveTo = 0 // a plain landing needs no effect
           })
         },
       }
@@ -213,7 +183,6 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
       const loop = (now) => {
         raf = requestAnimationFrame(loop)
         const t = now / 1000
-        mouse.x += (mouse.tx - mouse.x) * 0.06; mouse.y += (mouse.ty - mouse.y) * 0.06
         for (const d of dice) {
           // throw in progress
           if (d.anim) {
@@ -225,17 +194,13 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           // effects ease toward their targets
           const f = d.fx, k = 0.12
           f.emissive += (f.emissiveTo - f.emissive) * k; f.rings += (f.ringsTo - f.rings) * k; f.dim += (f.dimTo - f.dim) * k
-          // pop on landing, and the elastic pop-in when a die first appears
-          let pop = 1
-          if (d.pop >= 0) { const p = clamp01((now - d.pop) / 380); pop = 1 + 0.1 * Math.sin(p * Math.PI) * (1 - p * 0.3) }
-          const intro = d.rolled ? 1 : outElastic(clamp01((now - d.intro) / 1300))
           const s = dieHalfPx * upp
-          // idle float and a little mouse tilt, calmer once it has landed (so the number stays easy to read)
+          // a very gentle idle sway while it rests (none during a throw); the number stays easy to read
           const calm = reduce ? 0 : d.anim ? 0 : 1
-          d.float.rotation.x = (mouse.y * 0.18 + Math.sin(t * 0.6 + d.intro) * 0.06) * calm
-          d.float.rotation.y = (mouse.x * 0.24 + Math.sin(t * 0.45 + d.intro) * 0.1) * calm
-          d.float.position.set(d.pos.x * upp, -d.pos.y * upp + (reduce ? 0 : Math.sin(t * 1.1 + d.intro) * 0.05) * calm, 0)
-          d.float.scale.setScalar(Math.max(0.0001, intro * pop))
+          d.float.rotation.x = Math.sin(t * 0.6 + d.phase) * 0.05 * calm
+          d.float.rotation.y = Math.sin(t * 0.45 + d.phase) * 0.08 * calm
+          d.float.position.set(d.pos.x * upp, -d.pos.y * upp + (reduce ? 0 : Math.sin(t * 1.1 + d.phase) * 0.04) * calm, 0)
+          d.float.scale.setScalar(1)
           d.holder.scale.setScalar(s)
           d.mesh.quaternion.copy(d.q)
           d.mat.emissiveIntensity = f.emissive
@@ -244,14 +209,12 @@ const Dice3D = forwardRef(function Dice3D({ models, palette, onUnsupported }, re
           const rs = 0.6 + 0.4 * clamp01(f.rings / 0.7)
           d.ringA.scale.setScalar(rs); d.ringB.scale.setScalar(rs)
           d.ringA.rotation.z = t * 0.35; d.ringB.rotation.z = -t * 0.22
-          d.glow.material.opacity = 0.55 + 0.45 * clamp01(f.rings / 0.7)
         }
-        specks.rotation.y = t * 0.03
         renderer.render(scene, camera)
       }
       raf = requestAnimationFrame(loop)
 
-      cleanups.push(() => { api.current = null; pmrem.dispose(); spGeo.dispose(); specks.material.map.dispose(); specks.material.dispose(); renderer.dispose() })
+      cleanups.push(() => { api.current = null; pmrem.dispose(); renderer.dispose() })
     })()
 
     return () => { disposed = true; cancelAnimationFrame(raf); cleanups.forEach(fn => fn()) }
